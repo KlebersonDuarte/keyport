@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-func startServer(t *testing.T, limit int, timeout time.Duration) string {
+func startServer(t testing.TB, limit int, timeout time.Duration) string {
 	t.Helper()
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -34,7 +34,7 @@ type client struct {
 	reader *bufio.Reader
 }
 
-func connect(t *testing.T, address string) client {
+func connect(t testing.TB, address string) client {
 	t.Helper()
 	conn, err := net.DialTimeout("tcp4", address, 3*time.Second)
 	if err != nil {
