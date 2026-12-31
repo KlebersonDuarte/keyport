@@ -54,16 +54,22 @@ docker exec keyport-local bash -ec 'exec 3<>/dev/tcp/127.0.0.1/6380; echo GET co
   printing the listening address. A second writer, invalid checksum, malformed
   record or incomplete final line stops startup. Preserve a copy of a damaged
   file before attempting recovery. KeyPort never truncates it automatically.
-- Each successful mutation appends one checksummed line under the store write
-  lock. KeyPort calls `File.Sync` before publishing the change or replying.
-  Reads and failed commands add no records. Slow disk writes can delay readers.
+- Group commit is automatic with `-aof`. An idle writer starts immediately.
+  Requests arriving during a write can share the next append and `File.Sync`.
+  Each accepted mutation keeps its own checksummed record in queue order.
+  The writer publishes changes and confirms success only after sync succeeds.
+  Reads and rejected commands add no records. No timer delays a lone writer.
+- During a batch of SET commands, readers can see the last committed state.
+  Batches containing DEL or EXPIRE hold the store lock during sync to preserve
+  conditional updates and expiration semantics. They can delay readers.
 - Records contain `SET`, `DEL` or an internal `SETAT` with the value and an
   absolute Unix deadline in nanoseconds. Downtime counts toward expiration.
   Keep the system clock accurate. A restart never resets the original duration.
 - On a write or sync failure, the server returns `ERR`, retains its previous
   in-memory state and refuses further mutations. Check disk space and permissions
-  before restarting. An unacknowledged write may still be present after replay
-  if its record reached disk. Crash tests cover process failure, not power loss.
+  before restarting. A group shares a sync and is not a transaction. Some or
+  all unacknowledged records may survive a crash. An incomplete line still
+  stops startup. Crash tests cover process failure, not power loss.
 - The log grows with writes and retains old plaintext values after replacement,
   deletion and expiration. Use synthetic data. There is no encryption or
   compaction. CRC32 detects accidental damage and provides no authentication.
@@ -109,14 +115,20 @@ after the last dash is the Go parallelism of the **client process**.
 ### Persistence overhead
 
 Compare the adaptive server with and without synchronous AOF. The mixed test
-uses four GETs per SET with 1, 4, 16 and 100 clients. The read-only control
-uses 4 and 100 clients. Each sample uses a fresh process. Startup, opening
+uses four GETs per SET with 1, 4, 16 and 100 clients. The write test uses SET
+only at the same client counts. The read-only control uses 4 and 100 clients.
+Each sample uses a fresh process. Startup, opening
 connections and seeding the key are outside the timer.
 
 ```sh
 docker run --rm --network none --entrypoint go keyport-check test -run '^$' -bench '^BenchmarkAOF$' -benchtime=1s -count=3 ./internal/server -args -keyport-bin=/keyport
 docker run --rm --network none --entrypoint go keyport-check test -run '^$' -bench '^BenchmarkAOFReplay$' -benchmem -benchtime=5x -count=3 ./internal/server
 ```
+
+Use `^BenchmarkAOF$/^sync$/^write$` to isolate concurrent AOF writes and
+`^BenchmarkAOF$/^sync$/^mixed$` to reproduce the earlier workload. At 100
+clients the mixed workload assigns all writes to 20 clients. Its average
+round trip includes the 80 readers and does not measure write latency alone.
 
 The second command times opening, replaying, reading and closing logs of
 1,000, 10,000 and 100,000 updates to one key. File creation is excluded.

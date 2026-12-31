@@ -77,6 +77,7 @@ func launchProcess(b *testing.B, mode, path string) string {
 
 func benchmarkTCP(b *testing.B, counts []int, workload string, launch func(*testing.B) string) {
 	mixed := workload == "mixed"
+	write := workload == "write"
 	for _, count := range counts {
 		b.Run(fmt.Sprintf("clients=%d", count), func(b *testing.B) {
 			address := launch(b)
@@ -106,7 +107,7 @@ func benchmarkTCP(b *testing.B, counts []int, workload string, launch func(*test
 					<-start
 					for n := i; n < b.N; n += count {
 						request, reply := "GET color\n", "blue\n"
-						if mixed && n%5 == 4 {
+						if write || (mixed && n%5 == 4) {
 							request, reply = "SET color blue\n", "OK\n"
 						}
 						sent := time.Now()

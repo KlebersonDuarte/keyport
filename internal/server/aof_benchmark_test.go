@@ -24,6 +24,9 @@ func BenchmarkAOF(b *testing.B) {
 			b.Run("mixed", func(b *testing.B) {
 				benchmarkTCP(b, []int{1, 4, 16, 100}, "mixed", launch)
 			})
+			b.Run("write", func(b *testing.B) {
+				benchmarkTCP(b, []int{1, 4, 16, 100}, "write", launch)
+			})
 			b.Run("read", func(b *testing.B) {
 				benchmarkTCP(b, []int{4, 100}, "permanent", launch)
 			})
