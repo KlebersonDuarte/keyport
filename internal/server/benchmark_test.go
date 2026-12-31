@@ -24,21 +24,23 @@ func BenchmarkTCPProcess(b *testing.B) {
 	if *keyportBin == "" {
 		b.Skip("provide -keyport-bin to measure a separate server process")
 	}
-	for _, mode := range []string{"inherited", "single"} {
+	for _, mode := range []string{"inherited", "single", "adaptive"} {
 		b.Run(mode, func(b *testing.B) {
 			benchmarkTCP(b, []int{1, 4, 16, 64, 100}, func(b *testing.B) string {
-				return startProcess(b, mode == "single")
+				return startProcess(b, mode)
 			})
 		})
 	}
 }
 
-func startProcess(b *testing.B, single bool) string {
+func startProcess(b *testing.B, mode string) string {
 	b.Helper()
 	ctx, cancel := context.WithTimeout(b.Context(), time.Minute)
-	cmd := exec.CommandContext(ctx, *keyportBin, "-port=0")
-	if single {
+	cmd := exec.CommandContext(ctx, *keyportBin, "-port=0", fmt.Sprintf("-adaptive=%t", mode == "adaptive"))
+	if mode == "single" {
 		cmd.Env = append(cmd.Environ(), "GOMAXPROCS=1")
+	} else if mode == "adaptive" {
+		cmd.Env = append(cmd.Environ(), "GOMAXPROCS=")
 	}
 	out, err := cmd.StdoutPipe()
 	if err != nil {

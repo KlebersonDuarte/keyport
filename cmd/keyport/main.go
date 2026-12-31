@@ -5,13 +5,17 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"os"
+	"runtime"
 	"strconv"
+	"time"
 
 	"keyport/internal/server"
 )
 
 func main() {
 	port := flag.Int("port", 6380, "local TCP port (0 selects a free port)")
+	adaptive := flag.Bool("adaptive", true, "adjust Go parallelism to recent client activity unless GOMAXPROCS is set")
 	flag.Parse()
 	if *port < 0 || *port > 65535 || flag.NArg() != 0 {
 		log.Fatal("expected -port between 0 and 65535")
@@ -22,5 +26,29 @@ func main() {
 		log.Fatal(err)
 	}
 	fmt.Println(listener.Addr())
-	log.Fatal(server.Serve(listener))
+	log.Fatal(run(listener, *adaptive))
+}
+
+func run(listener net.Listener, adaptive bool) error {
+	if !adaptive || os.Getenv("GOMAXPROCS") != "" {
+		return server.Serve(listener, nil)
+	}
+
+	var activity server.Activity
+	var policy parallelism
+	runtime.GOMAXPROCS(1)
+	defer runtime.SetDefaultGOMAXPROCS()
+
+	ticker := time.NewTicker(sampleInterval)
+	defer ticker.Stop()
+	done := make(chan error, 1)
+	go func() { done <- server.Serve(listener, &activity) }()
+	for {
+		select {
+		case err := <-done:
+			return err
+		case <-ticker.C:
+			policy.update(activity.Sample())
+		}
+	}
 }

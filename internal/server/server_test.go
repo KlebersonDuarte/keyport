@@ -13,13 +13,17 @@ import (
 )
 
 func startServer(t testing.TB, limit int, timeout time.Duration) string {
+	return startMonitoredServer(t, limit, timeout, nil)
+}
+
+func startMonitoredServer(t testing.TB, limit int, timeout time.Duration, activity *Activity) string {
 	t.Helper()
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- serve(listener, limit, timeout) }()
+	go func() { done <- serve(listener, limit, timeout, activity) }()
 	t.Cleanup(func() {
 		listener.Close()
 		if err := <-done; !errors.Is(err, net.ErrClosed) {
@@ -149,7 +153,8 @@ func TestConnectionLimitAndRecovery(t *testing.T) {
 }
 
 func TestConcurrentClients(t *testing.T) {
-	address := startServer(t, maxClients, time.Minute)
+	var activity Activity
+	address := startMonitoredServer(t, maxClients, time.Minute, &activity)
 	var group sync.WaitGroup
 	start := make(chan struct{})
 	for i := range 100 {
@@ -170,4 +175,27 @@ func TestConcurrentClients(t *testing.T) {
 	}
 	close(start)
 	group.Wait()
+	if got := activity.Sample(); got != 100 {
+		t.Fatalf("got %d active slots, want 100", got)
+	}
+	if got := activity.Sample(); got != 0 {
+		t.Fatalf("got %d active slots with idle clients", got)
+	}
+}
+
+func TestActivityAcrossReconnects(t *testing.T) {
+	var activity Activity
+	address := startMonitoredServer(t, maxClients, time.Minute, &activity)
+	for range 4 {
+		for range 40 {
+			c := connect(t, address)
+			c.send(t, "PING\nPING\n")
+			c.expect(t, "PONG")
+			c.expect(t, "PONG")
+			c.Close()
+		}
+		if got := activity.Sample(); got != 40 {
+			t.Fatalf("got %d active slots during churn, want 40", got)
+		}
+	}
 }
