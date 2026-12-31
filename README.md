@@ -21,13 +21,41 @@ To repeat the Go tests without using cached results, run
 
 ## Measure TCP performance
 
-After building the image, run three samples at each concurrency level.
+### Separate server process
+
+Build the image above, then compare the compiled server under two settings.
 
 ```sh
-docker run --rm --network none --entrypoint go keyport-check test -run '^$' -bench '^BenchmarkTCP$' -benchtime=1s -count=3 ./internal/server
+docker run --rm --network none --entrypoint go keyport-check test -run '^$' -bench '^BenchmarkTCPProcess$' -benchtime=1s -count=5 ./internal/server -args -keyport-bin=/keyport
 ```
 
-The benchmark opens 1, 4 or 16 persistent clients on loopback. Each waits for a
+This checks 1, 4, 16, 64 and 100 clients. To focus on four clients, replace
+`^BenchmarkTCPProcess$` with `^BenchmarkTCPProcess$/.*/^clients=4$`.
+Each sample starts a fresh server on a free loopback port. Only pass a trusted
+executable to `-keyport-bin`. The `inherited` case uses the server's normal
+environment. The `single` case sets `GOMAXPROCS=1` for the server alone. The
+client process keeps the same settings. The suffix after the last dash in the
+output is the Go parallelism of the **client process**.
+
+For small, synchronous requests, scheduling overhead can outweigh the benefit
+of extra parallelism. If `single` consistently wins for your workload, try
+`GOMAXPROCS=1 go run ./cmd/keyport` in a POSIX shell. Check higher loads before
+keeping that setting. On our Linux container, one execution slot helped four
+clients but reduced throughput at 64 and 100. KeyPort keeps Go's default.
+
+### Shared process
+
+Use the original benchmark with 1, 4 and 16 clients to see how sharing a Go
+scheduler affects the result.
+The following command compares two parallelism settings for **both** ends.
+
+```sh
+docker run --rm --network none --entrypoint go keyport-check test -run '^$' -bench '^BenchmarkTCP$' -cpu=12,2 -benchtime=1s -count=3 ./internal/server
+```
+
+### Reading the results
+
+Both benchmarks open persistent connections on loopback. Each client waits for a
 reply before sending its next command. The workload repeats four reads and one
 write across all clients on the same key. Connection setup and warm-up writes
 are excluded. A timeout, wrong reply or lost connection fails the run.
@@ -38,10 +66,10 @@ are excluded. A timeout, wrong reply or lost connection fails the run.
 | `us/roundtrip` | Mean client wait in microseconds, including reply validation |
 | `ns/op` | Wall time divided by total commands across all clients |
 
-Compare the middle result of three samples on the same host. More clients can
-increase throughput while each client waits longer. Both ends share CPU in the
-same process. The build runs 500 commands per scenario with the race detector
-to check correctness. Use the separate command above for timing comparisons.
+Compare medians across repeated runs with the same topology and host. More
+clients can increase throughput while each client waits longer. Separate
+processes still share the host CPU. The build checks 500 commands per scenario,
+with race detection for the shared process. Use the commands above for timing.
 
 ## Try two clients
 

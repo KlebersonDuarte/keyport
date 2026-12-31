@@ -1,17 +1,74 @@
 package server
 
 import (
+	"context"
+	"flag"
 	"fmt"
 	"io"
+	"net/netip"
+	"os/exec"
 	"sync"
 	"testing"
 	"time"
 )
 
+var keyportBin = flag.String("keyport-bin", "", "path to a trusted KeyPort executable for process benchmarks")
+
 func BenchmarkTCP(b *testing.B) {
-	for _, count := range []int{1, 4, 16} {
+	benchmarkTCP(b, []int{1, 4, 16}, func(b *testing.B) string {
+		return startServer(b, maxClients, time.Minute)
+	})
+}
+
+func BenchmarkTCPProcess(b *testing.B) {
+	if *keyportBin == "" {
+		b.Skip("provide -keyport-bin to measure a separate server process")
+	}
+	for _, mode := range []string{"inherited", "single"} {
+		b.Run(mode, func(b *testing.B) {
+			benchmarkTCP(b, []int{1, 4, 16, 64, 100}, func(b *testing.B) string {
+				return startProcess(b, mode == "single")
+			})
+		})
+	}
+}
+
+func startProcess(b *testing.B, single bool) string {
+	b.Helper()
+	ctx, cancel := context.WithTimeout(b.Context(), time.Minute)
+	cmd := exec.CommandContext(ctx, *keyportBin, "-port=0")
+	if single {
+		cmd.Env = append(cmd.Environ(), "GOMAXPROCS=1")
+	}
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		cancel()
+		b.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		cancel()
+		b.Fatal(err)
+	}
+	b.Cleanup(func() {
+		cancel()
+		_ = cmd.Wait()
+	})
+
+	var address string
+	if _, err := fmt.Fscan(io.LimitReader(out, 64), &address); err != nil {
+		b.Fatalf("reading KeyPort startup address: %v", err)
+	}
+	addr, err := netip.ParseAddrPort(address)
+	if err != nil || !addr.Addr().IsLoopback() || !addr.Addr().Is4() || addr.Port() == 0 {
+		b.Fatal("expected a local IPv4 address and port from KeyPort")
+	}
+	return addr.String()
+}
+
+func benchmarkTCP(b *testing.B, counts []int, launch func(*testing.B) string) {
+	for _, count := range counts {
 		b.Run(fmt.Sprintf("clients=%d", count), func(b *testing.B) {
-			address := startServer(b, maxClients, time.Minute)
+			address := launch(b)
 			clients := make([]client, count)
 			for i := range clients {
 				c := connect(b, address)
