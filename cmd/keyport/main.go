@@ -22,7 +22,5 @@ func main() {
 		log.Fatal(err)
 	}
 	fmt.Println(listener.Addr())
-	if err := server.Serve(listener); err != nil {
-		log.Fatal(err)
-	}
+	log.Fatal(server.Serve(listener))
 }
