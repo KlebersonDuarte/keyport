@@ -89,6 +89,26 @@ func TestSharedStateAndRecovery(t *testing.T) {
 	a.expect(t, "0")
 }
 
+func TestSharedDeadlines(t *testing.T) {
+	address := startServer(t, maxClients, time.Minute)
+	a, b := connect(t, address), connect(t, address)
+	a.send(t, "SET color blue\nEXPIRE color 60\n")
+	a.expect(t, "OK")
+	a.expect(t, "1")
+	b.send(t, "EXPIRE color wrong\nGET color\nSET color green\n")
+	b.expect(t, "ERR")
+	b.expect(t, "blue")
+	b.expect(t, "OK")
+	a.send(t, "TTL color\nEXPIRE color 0\n")
+	a.expect(t, "-1")
+	a.expect(t, "1")
+	b.send(t, "TTL color\nGET color\nDEL color\nPING\n")
+	b.expect(t, "-2")
+	b.expect(t, "NOT_FOUND")
+	b.expect(t, "0")
+	b.expect(t, "PONG")
+}
+
 func TestLineBoundaries(t *testing.T) {
 	address := startServer(t, maxClients, time.Minute)
 	healthy := connect(t, address)

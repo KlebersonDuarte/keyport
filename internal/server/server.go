@@ -36,6 +36,9 @@ func Serve(listener net.Listener, activity *Activity) error {
 
 func serve(listener net.Listener, limit int, timeout time.Duration, activity *Activity) error {
 	s := newStore(maxKeys)
+	stop := make(chan struct{})
+	defer close(stop)
+	go s.cleanExpired(stop)
 	slots := make(chan *atomic.Bool, limit)
 	for i := range limit {
 		var mark *atomic.Bool

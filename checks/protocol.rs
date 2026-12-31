@@ -65,6 +65,17 @@ fn main() -> io::Result<()> {
         a.check("DEL color", "0")?;
         b.check("SET incomplete", "ERR")?;
         b.check("PING", "PONG")?;
+        a.check("SET temporary sample", "OK")?;
+        b.check("TTL temporary", "-1")?;
+        b.check("EXPIRE temporary 30", "1")?;
+        a.check("EXPIRE temporary invalid", "ERR")?;
+        a.check("GET temporary", "sample")?;
+        a.check("EXPIRE temporary 1", "1")?;
+        std::thread::sleep(Duration::from_millis(1100));
+        b.check("GET temporary", "NOT_FOUND")?;
+        b.check("TTL temporary", "-2")?;
+        a.check("EXPIRE temporary 10", "0")?;
+        a.check("DEL temporary", "0")?;
 
         a.0.get_mut().write_all(&[b'x'; 4097])?;
         assert!(a.0.fill_buf()?.is_empty(), "oversized line must close A");
@@ -73,6 +84,6 @@ fn main() -> io::Result<()> {
 
     let (_server, address) = Server::start(&binary)?;
     Client::connect(address)?.check("GET transient", "NOT_FOUND")?;
-    println!("PASS: shared state, recovery, connection isolation and restart");
+    println!("PASS: shared state, expiration, recovery, connection isolation and restart");
     Ok(())
 }

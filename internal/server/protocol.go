@@ -1,6 +1,7 @@
 package server
 
 import (
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -50,6 +51,21 @@ func execute(s *store, line string) string {
 				return "1"
 			}
 			return "0"
+		}
+	case "EXPIRE":
+		if len(args) == 3 {
+			seconds, err := strconv.ParseInt(args[2], 10, 32)
+			if err != nil {
+				return "ERR"
+			}
+			if s.expire(args[1], int32(seconds)) {
+				return "1"
+			}
+			return "0"
+		}
+	case "TTL":
+		if len(args) == 2 {
+			return strconv.FormatInt(s.ttl(args[1]), 10)
 		}
 	}
 	return "ERR"

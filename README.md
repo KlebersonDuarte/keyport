@@ -107,6 +107,30 @@ open and send the following commands in order.
 Press Ctrl+C in the server terminal to stop it. All data is lost on restart.
 The Docker check performs this exercise automatically without publishing a port.
 
+## Expiring keys
+
+Try these commands in two connected terminals. The timer starts when the
+server applies `EXPIRE`. Wait at least two seconds after step 3 before step 4.
+
+| Step | Client | Send | Expect |
+| --- | --- | --- | --- |
+| 1 | A | `SET draft blue` | `OK` |
+| 2 | B | `TTL draft` | `-1` |
+| 3 | A | `EXPIRE draft 2` | `1` |
+| 4 | B | `GET draft` | `NOT_FOUND` |
+| 5 | A | `TTL draft` | `-2` |
+
+- `EXPIRE key seconds` sets or renews the deadline of a live key. It returns
+  `1` on success and `0` for a missing or expired key. Zero or negative seconds
+  delete a live key immediately. Seconds must be a signed 32-bit decimal integer.
+  Invalid input returns `ERR` and preserves the current deadline.
+- `TTL key` returns remaining seconds rounded up, `-1` for a key without a
+  deadline, or `-2` for a missing or expired key. Reading never extends a deadline.
+- `SET` replaces the value and clears any previous deadline. Expired keys are
+  invisible at the deadline. A background task reclaims expired entries once
+  per second when due. At capacity, a new insertion reclaims expired slots
+  immediately before deciding whether to reject the write.
+
 ## Protocol and limits
 
 - Send one UTF-8 command per line using LF or CRLF. Responses end in LF.
@@ -122,7 +146,7 @@ The Docker check performs this exercise automatically without publishing a port.
   A partial line at disconnect is discarded. Connections above 128 are closed.
 - Use synthetic data on a trusted machine. Any local process can issue commands.
   The server binds to IPv4 loopback only and provides no authentication,
-  encryption, persistence or expiration. This is a custom text protocol.
+  encryption or disk persistence. This is a custom text protocol.
 
 ## Development
 
