@@ -1,0 +1,8 @@
+/bin/
+/keyport
+/keyport.exe
+*.test
+*.out
+.env
+.env.*
+*.aof
