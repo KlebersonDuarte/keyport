@@ -46,6 +46,10 @@ impl Client {
 
     fn check(&mut self, command: &str, expected: &str) -> io::Result<()> {
         writeln!(self.0.get_mut(), "{command}")?;
+        self.expect(command, expected)
+    }
+
+    fn expect(&mut self, command: &str, expected: &str) -> io::Result<()> {
         let mut reply = String::new();
         self.0.by_ref().take(4098).read_line(&mut reply)?;
         assert_eq!(reply, format!("{expected}\n"), "command {command:?}");
@@ -55,6 +59,7 @@ impl Client {
 }
 
 fn verify_recovery(binary: &str, path: &Path) -> io::Result<()> {
+    const WRITERS: usize = 16;
     {
         let (server, address) = Server::start(binary, Some(path))?;
         let mut a = Client::connect(address)?;
@@ -79,11 +84,25 @@ fn verify_recovery(binary: &str, path: &Path) -> io::Result<()> {
         client.check("GET renewed", "sample")?;
         client.check("TTL short", "-2")?;
         client.check("DEL color", "1")?;
+        // Put writes in flight on separate sockets before awaiting any reply.
+        let mut pending = Vec::new();
+        for i in 0..WRITERS {
+            let mut writer = Client::connect(address)?;
+            let command = format!("SET batch-{i} value-{i}");
+            writeln!(writer.0.get_mut(), "{command}")?;
+            pending.push((writer, command));
+        }
+        for (mut writer, command) in pending {
+            writer.expect(&command, "OK")?;
+        }
         drop(server);
     }
     let (_server, address) = Server::start(binary, Some(path))?;
     let mut client = Client::connect(address)?;
     client.check("GET color", "NOT_FOUND")?;
+    for i in 0..WRITERS {
+        client.check(&format!("GET batch-{i}"), &format!("value-{i}"))?;
+    }
     client.check("GET renewed", "sample")
 }
 
