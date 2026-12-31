@@ -19,11 +19,29 @@ The first build needs network access to fetch toolchains and Staticcheck.
 To repeat the Go tests without using cached results, run
 `docker run --rm --network none --entrypoint go keyport-check test -race -count=1 -v ./...`.
 
+## Adaptive parallelism
+
+The standalone server starts with `GOMAXPROCS=1` for light traffic. Every 50 ms
+it counts connection slots that sent at least one complete command line.
+Idle connections and partial lines do not count. Repeated commands on one
+connection count once per sample, including malformed commands.
+
+- At 32 or more active slots in a sample, KeyPort restores Go's runtime default.
+- At 16 or fewer for ten consecutive samples (about 500 ms), it returns to one.
+- Between those thresholds it keeps the current setting.
+
+The delay prevents rapid switching after a brief drop in traffic. The first
+part of a sudden burst may still run with one slot. The thresholds reflect
+local loopback measurements and may behave differently on other hosts.
+An explicit `GOMAXPROCS` environment value takes precedence. To use Go's
+normal scheduling throughout, run `go run ./cmd/keyport -adaptive=false`
+with that variable unset. The adjustment applies only to the server process.
+
 ## Measure TCP performance
 
 ### Separate server process
 
-Build the image above, then compare the compiled server under two settings.
+Build the image above, then compare the compiled server under three settings.
 
 ```sh
 docker run --rm --network none --entrypoint go keyport-check test -run '^$' -bench '^BenchmarkTCPProcess$' -benchtime=1s -count=5 ./internal/server -args -keyport-bin=/keyport
@@ -32,16 +50,11 @@ docker run --rm --network none --entrypoint go keyport-check test -run '^$' -ben
 This checks 1, 4, 16, 64 and 100 clients. To focus on four clients, replace
 `^BenchmarkTCPProcess$` with `^BenchmarkTCPProcess$/.*/^clients=4$`.
 Each sample starts a fresh server on a free loopback port. Only pass a trusted
-executable to `-keyport-bin`. The `inherited` case uses the server's normal
-environment. The `single` case sets `GOMAXPROCS=1` for the server alone. The
-client process keeps the same settings. The suffix after the last dash in the
-output is the Go parallelism of the **client process**.
-
-For small, synchronous requests, scheduling overhead can outweigh the benefit
-of extra parallelism. If `single` consistently wins for your workload, try
-`GOMAXPROCS=1 go run ./cmd/keyport` in a POSIX shell. Check higher loads before
-keeping that setting. On our Linux container, one execution slot helped four
-clients but reduced throughput at 64 and 100. KeyPort keeps Go's default.
+executable to `-keyport-bin`. The `inherited` case disables adaptation and
+preserves the environment. The `single` case fixes the server at one execution
+slot. The `adaptive` case clears the server's `GOMAXPROCS` override and enables
+automatic switching. The client process keeps the same settings. The suffix
+after the last dash is the Go parallelism of the **client process**.
 
 ### Shared process
 
@@ -50,7 +63,7 @@ scheduler affects the result.
 The following command compares two parallelism settings for **both** ends.
 
 ```sh
-docker run --rm --network none --entrypoint go keyport-check test -run '^$' -bench '^BenchmarkTCP$' -cpu=12,2 -benchtime=1s -count=3 ./internal/server
+docker run --rm --network none --entrypoint go keyport-check test -run '^$' -bench '^BenchmarkTCP$' '-cpu=12,2' -benchtime=1s -count=3 ./internal/server
 ```
 
 ### Reading the results
@@ -69,7 +82,9 @@ are excluded. A timeout, wrong reply or lost connection fails the run.
 Compare medians across repeated runs with the same topology and host. More
 clients can increase throughput while each client waits longer. Separate
 processes still share the host CPU. The build checks 500 commands per scenario,
-with race detection for the shared process. Use the commands above for timing.
+with race detection for the shared process. This short run can finish before
+the first sample. Separate tests verify live transitions. Use the commands
+above for timing.
 
 ## Try two clients
 
