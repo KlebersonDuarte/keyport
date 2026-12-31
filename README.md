@@ -19,6 +19,30 @@ The first build needs network access to fetch toolchains and Staticcheck.
 To repeat the Go tests without using cached results, run
 `docker run --rm --network none --entrypoint go keyport-check test -race -count=1 -v ./...`.
 
+## Measure TCP performance
+
+After building the image, run three samples at each concurrency level.
+
+```sh
+docker run --rm --network none --entrypoint go keyport-check test -run '^$' -bench '^BenchmarkTCP$' -benchtime=1s -count=3 ./internal/server
+```
+
+The benchmark opens 1, 4 or 16 persistent clients on loopback. Each waits for a
+reply before sending its next command. The workload repeats four reads and one
+write across all clients on the same key. Connection setup and warm-up writes
+are excluded. A timeout, wrong reply or lost connection fails the run.
+
+| Metric | Meaning |
+| --- | --- |
+| `cmd/s` | Total commands completed per second across clients |
+| `us/roundtrip` | Mean client wait in microseconds, including reply validation |
+| `ns/op` | Wall time divided by total commands across all clients |
+
+Compare the middle result of three samples on the same host. More clients can
+increase throughput while each client waits longer. Both ends share CPU in the
+same process. The build runs 500 commands per scenario with the race detector
+to check correctness. Use the separate command above for timing comparisons.
+
 ## Try two clients
 
 With Go 1.27 installed, run `go run ./cmd/keyport`. The server prints its local
