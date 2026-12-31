@@ -71,3 +71,7 @@ These commands target Linux with Go 1.27, a C compiler for the race detector,
 and a Rust compiler supporting edition 2024. The Rust check launches its own
 server on an ephemeral port. It depends only on the executable's startup line
 and TCP protocol. The Go server runs independently of Rust.
+
+## License
+
+KeyPort is licensed under the [Apache License 2.0](LICENSE).
