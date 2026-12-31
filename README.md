@@ -65,12 +65,55 @@ destinations are refused. An interruption can leave a private temporary
 file named `.keyport-*.aof`. Check the recovered values before retiring the
 original. It still contains the previous history and occupies disk space.
 
+### Encrypt the AOF
+
+Encryption at rest is optional. Keep a backup of the key separately from the
+log. Losing the key makes the data unrecoverable. Use a private directory for
+keys and protect it with OS permissions. From the repository root, create a
+new key once and start a new log. These examples use PowerShell.
+
+```powershell
+go run ./cmd/keyport -generate-key "$HOME/keyport.key"
+go run ./cmd/keyport -aof private.aof -key-file "$HOME/keyport.key"
+```
+
+Use the second command again to restart. Key generation refuses to replace an
+existing file. Key files contain 32 random binary bytes. Do not use a password
+or pass key contents on the command line. Keep keys out of source control,
+images and logs. Windows files inherit directory permissions.
+
+To migrate an existing **plaintext** log, stop its server and choose a fresh
+destination. Use the same key on subsequent starts.
+
+```powershell
+go run ./cmd/keyport -aof data.aof -compact-to migrated.aof -compact-key-file "$HOME/keyport.key"
+go run ./cmd/keyport -aof migrated.aof -key-file "$HOME/keyport.key"
+```
+
+To rotate a key, stop that server and run the following commands. For regular
+compaction, omit `-compact-key-file` to retain the source key.
+
+```powershell
+go run ./cmd/keyport -generate-key "$HOME/keyport-next.key"
+go run ./cmd/keyport -aof migrated.aof -key-file "$HOME/keyport.key" -compact-to rotated.aof -compact-key-file "$HOME/keyport-next.key"
+go run ./cmd/keyport -aof rotated.aof -key-file "$HOME/keyport-next.key"
+```
+
+The old files are unchanged. A plaintext source stays readable. A key change
+does not revoke access to old copies. The encrypted format derives a per-file
+key using HKDF-SHA256 with a fresh random salt. AES-256-GCM authenticates
+the header and each record, including its position. Each file allows up to
+2³² − 1 records plus the header. Compact before reaching that limit.
+Sizes and record counts remain visible. Removing an intact suffix or restoring
+an earlier valid copy cannot be detected without external state. Local TCP
+traffic stays unencrypted and unauthenticated.
+
 ### Storage contract
 
 - A single process owns the file. Startup validates and replays records before
   printing the listening address. A second writer, invalid checksum, malformed
   record or incomplete final line stops startup. Preserve a copy of a damaged
-  file before attempting recovery. KeyPort never truncates it automatically.
+  file before attempting recovery. Startup never truncates the file.
 - Group commit is automatic with `-aof`. An idle writer starts immediately.
   Requests arriving during a write can share the next append and `File.Sync`.
   Each accepted mutation keeps its own checksummed record in queue order.
@@ -83,14 +126,29 @@ original. It still contains the previous history and occupies disk space.
   absolute Unix deadline in nanoseconds. Downtime counts toward expiration.
   Keep the system clock accurate. A restart never resets the original duration.
 - On a write or sync failure, the server returns `ERR`, retains its previous
-  in-memory state and refuses further mutations. Check disk space and permissions
+  in-memory state and refuses further mutations. After a partial write it
+  attempts to remove only the bytes written by that failed append. This
+  cannot repair an interrupted process or a pre-existing damaged file.
+  Check disk space and permissions
   before restarting. A group shares a sync and is not a transaction. Some or
   all unacknowledged records may survive a crash. An incomplete line still
   stops startup. Crash tests cover process failure, not power loss.
-- The log grows with writes and retains old plaintext values after replacement,
-  deletion and expiration. Use synthetic data. Compaction is manual.
+- The log grows with writes and retains old values after replacement, deletion
+  and expiration. By default they are plaintext. Use synthetic data. Compaction is manual.
   CRC32 detects accidental damage and provides no authentication.
   New Unix files use mode 0600. Windows files inherit directory permissions.
+
+### Crash test under load
+
+Run the following command after building the Docker image. Each of five
+cycles uses 128 local clients. After at least 2,048 confirmed SETs, the test
+kills the server, compacts the encrypted log, reopens it and checks every
+acknowledged value. Acknowledgments received during shutdown are included.
+Only pass a trusted executable.
+
+```sh
+docker run --rm --network none --entrypoint go keyport-check test -race -v -run '^TestEncryptedCrashLoad$' -count=3 -timeout=6m ./internal/server -args -keyport-bin=/keyport
+```
 
 ## Adaptive parallelism
 

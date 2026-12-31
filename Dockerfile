@@ -13,6 +13,7 @@ COPY internal ./internal
 RUN --network=none test -z "$(gofmt -l .)" && go vet ./... && staticcheck ./... && \
     go test -race -count=1 -v -bench '^Benchmark(TCP|DeadlineRead|ReclaimCapacity)$' -benchtime=500x ./... && \
     CGO_ENABLED=0 go build -trimpath -o /keyport ./cmd/keyport && \
+    go test -v -count=1 -run '^TestEncryptedCrashLoad$' ./internal/server -args -keyport-bin=/keyport && \
     go test -run '^$' -bench '^Benchmark(TCPProcess|DeadlineTCP|AOF)$' -benchtime=500x ./internal/server -args -keyport-bin=/keyport && \
     go test -run '^$' -bench '^BenchmarkAOFReplay$' -benchtime=1x ./internal/server
 COPY --from=verifier /verify /verify
