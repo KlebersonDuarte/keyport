@@ -48,6 +48,23 @@ docker exec keyport-local bash -ec 'exec 3<>/dev/tcp/127.0.0.1/6380; echo SET co
 docker exec keyport-local bash -ec 'exec 3<>/dev/tcp/127.0.0.1/6380; echo GET color >&3; head -n 1 <&3'
 ```
 
+### Compact a log
+
+Stop the server and run this command in a private directory. Use a fresh
+destination on a local filesystem that supports hard links.
+
+```sh
+go run ./cmd/keyport -aof data.aof -compact-to live.aof
+go run ./cmd/keyport -aof live.aof
+```
+
+The first command replays the source under its exclusive lock, writes one
+record per live key with its original deadline, syncs a temporary file and
+links it to the new name. It exits without starting a listener. Existing
+destinations are refused. An interruption can leave a private temporary
+file named `.keyport-*.aof`. Check the recovered values before retiring the
+original. It still contains the previous history and occupies disk space.
+
 ### Storage contract
 
 - A single process owns the file. Startup validates and replays records before
@@ -71,8 +88,8 @@ docker exec keyport-local bash -ec 'exec 3<>/dev/tcp/127.0.0.1/6380; echo GET co
   all unacknowledged records may survive a crash. An incomplete line still
   stops startup. Crash tests cover process failure, not power loss.
 - The log grows with writes and retains old plaintext values after replacement,
-  deletion and expiration. Use synthetic data. There is no encryption or
-  compaction. CRC32 detects accidental damage and provides no authentication.
+  deletion and expiration. Use synthetic data. Compaction is manual.
+  CRC32 detects accidental damage and provides no authentication.
   New Unix files use mode 0600. Windows files inherit directory permissions.
 
 ## Adaptive parallelism

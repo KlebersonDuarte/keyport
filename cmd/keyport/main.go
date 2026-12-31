@@ -16,10 +16,18 @@ import (
 func main() {
 	port := flag.Int("port", 6380, "local TCP port (0 selects a free port)")
 	aof := flag.String("aof", "", "path to a local .aof file (default: memory only)")
+	compact := flag.String("compact-to", "", "write live keys to a new .aof file and exit")
 	adaptive := flag.Bool("adaptive", true, "adjust Go parallelism to recent client activity unless GOMAXPROCS is set")
 	flag.Parse()
 	if *port < 0 || *port > 65535 || flag.NArg() != 0 {
 		log.Fatal("expected -port between 0 and 65535")
+	}
+
+	if *compact != "" {
+		if err := server.Compact(*aof, *compact); err != nil {
+			log.Fatal("compact AOF: ", err)
+		}
+		return
 	}
 
 	listener, err := net.Listen("tcp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(*port)))
