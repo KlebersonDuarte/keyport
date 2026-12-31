@@ -12,6 +12,7 @@ COPY cmd ./cmd
 COPY internal ./internal
 RUN --network=none test -z "$(gofmt -l .)" && go vet ./... && staticcheck ./... && \
     go test -race -count=1 -v -bench '^BenchmarkTCP$' -benchtime=500x ./... && \
-    CGO_ENABLED=0 go build -trimpath -o /keyport ./cmd/keyport
+    CGO_ENABLED=0 go build -trimpath -o /keyport ./cmd/keyport && \
+    go test -run '^$' -bench '^BenchmarkTCPProcess$' -benchtime=500x ./internal/server -args -keyport-bin=/keyport
 COPY --from=verifier /verify /verify
 ENTRYPOINT ["timeout", "20s", "/verify", "/keyport"]
