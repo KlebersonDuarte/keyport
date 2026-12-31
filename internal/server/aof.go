@@ -108,8 +108,13 @@ func encodeRecord(key string, e entry) string {
 }
 
 func (l *appendLog) append(records string) error {
-	if _, err := l.file.WriteString(records); err != nil {
+	if n, err := l.file.WriteString(records); err != nil {
 		l.err = err
+		if n > 0 && n < len(records) {
+			if rollbackErr := l.discardPartial(n); rollbackErr != nil {
+				log.Print("AOF partial write could not be rolled back. Preserve the file for recovery.")
+			}
+		}
 	} else {
 		l.err = l.sync()
 	}
@@ -117,6 +122,26 @@ func (l *appendLog) append(records string) error {
 		log.Print("AOF write or sync failed. Further writes are disabled until restart.")
 	}
 	return l.err
+}
+
+// The writer still owns the file. Only remove bytes returned by this
+// failed append, never a pre-existing tail discovered during replay.
+func (l *appendLog) discardPartial(n int) error {
+	end, err := l.file.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return err
+	}
+	info, err := l.file.Stat()
+	if err != nil {
+		return err
+	}
+	if int64(n) > end || info.Size() != end {
+		return errors.New("unexpected AOF size during rollback")
+	}
+	if err := l.file.Truncate(end - int64(n)); err != nil {
+		return err
+	}
+	return l.file.Sync()
 }
 
 func (s *Store) replay(r io.Reader) error {
