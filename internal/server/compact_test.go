@@ -4,11 +4,37 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestInterruptedSnapshot(t *testing.T) {
+	if os.Getenv("KEYPORT_SNAPSHOT_CHILD") == "1" {
+		err := publishSnapshot("live.aof", func(f *os.File) error {
+			if _, err := f.WriteString("unfinished"); err != nil {
+				return err
+			}
+			os.Exit(17) // Stop before flush, publication and deferred cleanup.
+			return nil
+		})
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestInterruptedSnapshot$")
+	cmd.Dir = dir
+	cmd.Env = append(cmd.Environ(), "KEYPORT_SNAPSHOT_CHILD=1")
+	var exit *exec.ExitError
+	if err := cmd.Run(); !errors.As(err, &exit) || exit.ExitCode() != 17 {
+		t.Fatalf("unexpected child exit: %v", err)
+	}
+	files, err := os.ReadDir(dir)
+	if err != nil || len(files) != 1 || !strings.HasPrefix(files[0].Name(), ".keyport-") {
+		t.Fatal("expected only a temporary file after interruption")
+	}
+}
 
 func TestCompact(t *testing.T) {
 	dir := t.TempDir()
