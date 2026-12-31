@@ -15,7 +15,7 @@ import (
 var keyportBin = flag.String("keyport-bin", "", "path to a trusted KeyPort executable for process benchmarks")
 
 func BenchmarkTCP(b *testing.B) {
-	benchmarkTCP(b, []int{1, 4, 16}, func(b *testing.B) string {
+	benchmarkTCP(b, []int{1, 4, 16}, "mixed", func(b *testing.B) string {
 		return startServer(b, maxClients, time.Minute)
 	})
 }
@@ -26,7 +26,7 @@ func BenchmarkTCPProcess(b *testing.B) {
 	}
 	for _, mode := range []string{"inherited", "single", "adaptive"} {
 		b.Run(mode, func(b *testing.B) {
-			benchmarkTCP(b, []int{1, 4, 16, 64, 100}, func(b *testing.B) string {
+			benchmarkTCP(b, []int{1, 4, 16, 64, 100}, "mixed", func(b *testing.B) string {
 				return startProcess(b, mode)
 			})
 		})
@@ -67,7 +67,8 @@ func startProcess(b *testing.B, mode string) string {
 	return addr.String()
 }
 
-func benchmarkTCP(b *testing.B, counts []int, launch func(*testing.B) string) {
+func benchmarkTCP(b *testing.B, counts []int, workload string, launch func(*testing.B) string) {
+	mixed := workload == "mixed"
 	for _, count := range counts {
 		b.Run(fmt.Sprintf("clients=%d", count), func(b *testing.B) {
 			address := launch(b)
@@ -82,6 +83,11 @@ func benchmarkTCP(b *testing.B, counts []int, launch func(*testing.B) string) {
 				}
 				clients[i] = c
 			}
+			if workload == "expiring" {
+				if err := roundTrip(clients[0], "EXPIRE color 3600\n", "1\n"); err != nil {
+					b.Fatal(err)
+				}
+			}
 
 			var group sync.WaitGroup
 			start := make(chan struct{})
@@ -92,7 +98,7 @@ func benchmarkTCP(b *testing.B, counts []int, launch func(*testing.B) string) {
 					<-start
 					for n := i; n < b.N; n += count {
 						request, reply := "GET color\n", "blue\n"
-						if n%5 == 4 {
+						if mixed && n%5 == 4 {
 							request, reply = "SET color blue\n", "OK\n"
 						}
 						sent := time.Now()

@@ -66,12 +66,33 @@ The following command compares two parallelism settings for **both** ends.
 docker run --rm --network none --entrypoint go keyport-check test -run '^$' -bench '^BenchmarkTCP$' '-cpu=12,2' -benchtime=1s -count=3 ./internal/server
 ```
 
+### Expiration overhead
+
+Compare read-only TCP traffic on a permanent key and a key with a one-hour
+deadline. Both runs use the adaptive server and validate every response.
+There are no writes during measurement, so the deadline stays in place.
+
+```sh
+docker run --rm --network none --entrypoint go keyport-check test -run '^$' -bench '^BenchmarkDeadlineTCP$' -benchtime=1s -count=5 ./internal/server -args -keyport-bin=/keyport
+```
+
+Measure the store separately to isolate the time check from network overhead.
+The second command times one insertion into a full store with either one or
+all 4,096 entries expired. The benchmark stages deadlines before starting
+the timer and checks the remaining entry count afterwards.
+
+```sh
+docker run --rm --network none --entrypoint go keyport-check test -run '^$' -bench '^BenchmarkDeadlineRead$' -benchmem -benchtime=600ms -count=5 ./internal/server
+docker run --rm --network none --entrypoint go keyport-check test -run '^$' -bench '^BenchmarkReclaimCapacity$' -benchmem -benchtime=200x -count=5 ./internal/server
+```
+
 ### Reading the results
 
-Both benchmarks open persistent connections on loopback. Each client waits for a
-reply before sending its next command. The workload repeats four reads and one
-write across all clients on the same key. Connection setup and warm-up writes
-are excluded. A timeout, wrong reply or lost connection fails the run.
+TCP benchmarks open persistent connections on loopback. Each client waits for a
+reply before sending its next command. The mixed workload in `BenchmarkTCP` and
+`BenchmarkTCPProcess` repeats four reads and one write across all clients on the
+same key. Connection setup and warm-up writes are excluded. A timeout, wrong
+reply or lost connection fails the run.
 
 | Metric | Meaning |
 | --- | --- |
