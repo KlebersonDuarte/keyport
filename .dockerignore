@@ -3,3 +3,5 @@
 !cmd/
 !internal/
 !checks/
+**/*.aof
+**/.env*

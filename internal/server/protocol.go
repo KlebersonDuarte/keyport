@@ -9,17 +9,32 @@ import (
 
 const missing = "NOT_FOUND"
 
-func execute(s *store, line string) string {
+func parseFields(line string) []string {
 	if !utf8.ValidString(line) {
-		return "ERR"
+		return nil
 	}
 	for _, r := range line {
 		if r != '\t' && !unicode.IsPrint(r) {
-			return "ERR"
+			return nil
 		}
 	}
 
-	args := strings.Fields(line)
+	return strings.Fields(line)
+}
+
+func mutationReply(err error) string {
+	switch err {
+	case nil:
+		return "1"
+	case errAbsent:
+		return "0"
+	default:
+		return "ERR"
+	}
+}
+
+func execute(s *Store, line string) string {
+	args := parseFields(line)
 	if len(args) == 0 {
 		return "ERR"
 	}
@@ -35,7 +50,7 @@ func execute(s *store, line string) string {
 			return "PONG"
 		}
 	case "SET":
-		if len(args) == 3 && args[2] != missing && s.set(args[1], args[2]) {
+		if len(args) == 3 && args[2] != missing && s.set(args[1], args[2]) == nil {
 			return "OK"
 		}
 	case "GET":
@@ -47,10 +62,7 @@ func execute(s *store, line string) string {
 		}
 	case "DEL":
 		if len(args) == 2 {
-			if s.del(args[1]) {
-				return "1"
-			}
-			return "0"
+			return mutationReply(s.del(args[1]))
 		}
 	case "EXPIRE":
 		if len(args) == 3 {
@@ -58,10 +70,7 @@ func execute(s *store, line string) string {
 			if err != nil {
 				return "ERR"
 			}
-			if s.expire(args[1], int32(seconds)) {
-				return "1"
-			}
-			return "0"
+			return mutationReply(s.expire(args[1], int32(seconds)))
 		}
 	case "TTL":
 		if len(args) == 2 {

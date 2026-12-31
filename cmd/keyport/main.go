@@ -15,6 +15,7 @@ import (
 
 func main() {
 	port := flag.Int("port", 6380, "local TCP port (0 selects a free port)")
+	aof := flag.String("aof", "", "path to a local .aof file (default: memory only)")
 	adaptive := flag.Bool("adaptive", true, "adjust Go parallelism to recent client activity unless GOMAXPROCS is set")
 	flag.Parse()
 	if *port < 0 || *port > 65535 || flag.NArg() != 0 {
@@ -25,13 +26,18 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	fmt.Println(listener.Addr())
-	log.Fatal(run(listener, *adaptive))
+	log.Fatal(run(listener, *adaptive, *aof))
 }
 
-func run(listener net.Listener, adaptive bool) error {
+func run(listener net.Listener, adaptive bool, path string) error {
+	store, err := server.Open(path)
+	if err != nil {
+		return fmt.Errorf("open AOF: %w", err)
+	}
+	defer store.Close()
+	fmt.Println(listener.Addr())
 	if !adaptive || os.Getenv("GOMAXPROCS") != "" {
-		return server.Serve(listener, nil)
+		return store.Serve(listener, nil)
 	}
 
 	var activity server.Activity
@@ -42,7 +48,7 @@ func run(listener net.Listener, adaptive bool) error {
 	ticker := time.NewTicker(sampleInterval)
 	defer ticker.Stop()
 	done := make(chan error, 1)
-	go func() { done <- server.Serve(listener, &activity) }()
+	go func() { done <- store.Serve(listener, &activity) }()
 	for {
 		select {
 		case err := <-done:

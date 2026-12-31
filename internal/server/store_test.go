@@ -9,13 +9,13 @@ import (
 
 func TestStoreAtCapacity(t *testing.T) {
 	s := newStore(1)
-	if !s.set("k", "old") || s.set("other", "x") || !s.set("k", "new") {
+	if s.set("k", "old") != nil || s.set("other", "x") != errFull || s.set("k", "new") != nil {
 		t.Fatal("expected only replacement to succeed at capacity")
 	}
 	if value, ok := s.get("k"); !ok || value != "new" {
 		t.Fatalf("got %q, %v after replacement", value, ok)
 	}
-	if !s.del("k") || s.del("k") || !s.set("other", "x") {
+	if s.del("k") != nil || s.del("k") != errAbsent || s.set("other", "x") != nil {
 		t.Fatal("deletion must free one slot exactly once")
 	}
 }
@@ -30,16 +30,16 @@ func TestConcurrentAccess(t *testing.T) {
 	for i := range workers {
 		group.Go(func() {
 			<-start
-			if s.del("shared") {
+			if s.del("shared") == nil {
 				deleted.Add(1)
 			}
 			key := strconv.Itoa(i)
 			for range 50 {
-				if !s.set(key, key) {
+				if s.set(key, key) != nil {
 					t.Errorf("failed to write %s", key)
 					return
 				}
-				if value, ok := s.get(key); !ok || value != key || !s.del(key) {
+				if value, ok := s.get(key); !ok || value != key || s.del(key) != nil {
 					t.Errorf("inconsistent state for %s", key)
 					return
 				}

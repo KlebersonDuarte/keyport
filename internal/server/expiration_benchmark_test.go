@@ -57,9 +57,9 @@ func BenchmarkReclaimCapacity(b *testing.B) {
 				}
 				s.nextSweep = past
 				b.StartTimer()
-				ok := s.set("incoming", "new")
+				err := s.set("incoming", "new")
 				b.StopTimer()
-				if !ok || len(s.items) != maxKeys-due+1 {
+				if err != nil || len(s.items) != maxKeys-due+1 {
 					b.Fatal("incorrect capacity after expiration")
 				}
 				s.del("incoming")

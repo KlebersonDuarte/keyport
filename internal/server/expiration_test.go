@@ -10,10 +10,10 @@ import (
 func TestExpirationBoundary(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s := newStore(1)
-		if s.ttl("k") != -2 || s.expire("k", 1) || !s.set("k", "v") || s.ttl("k") != -1 {
+		if s.ttl("k") != -2 || s.expire("k", 1) != errAbsent || s.set("k", "v") != nil || s.ttl("k") != -1 {
 			t.Fatal("unexpected missing or permanent key state")
 		}
-		if !s.expire("k", 2) || s.ttl("k") != 2 {
+		if s.expire("k", 2) != nil || s.ttl("k") != 2 {
 			t.Fatal("expected two seconds remaining")
 		}
 		time.Sleep(2*time.Second - time.Nanosecond)
@@ -21,7 +21,7 @@ func TestExpirationBoundary(t *testing.T) {
 			t.Fatal("key disappeared before its deadline")
 		}
 		time.Sleep(time.Nanosecond)
-		if _, ok := s.get("k"); ok || s.ttl("k") != -2 || s.expire("k", 10) || s.del("k") {
+		if _, ok := s.get("k"); ok || s.ttl("k") != -2 || s.expire("k", 10) != errAbsent || s.del("k") != errAbsent {
 			t.Fatal("expired key remained visible or was revived")
 		}
 	})
@@ -69,15 +69,15 @@ func TestExpirationFreesCapacityBeforeSweep(t *testing.T) {
 		s.expire("late", 10)
 		s.set("early", "v")
 		s.expire("early", 1)
-		if s.set("third", "v") {
+		if s.set("third", "v") != errFull {
 			t.Fatal("live keys must count against capacity")
 		}
 		time.Sleep(time.Second)
-		if !s.set("third", "v") || s.ttl("late") != 9 || s.ttl("early") != -2 {
+		if s.set("third", "v") != nil || s.ttl("late") != 9 || s.ttl("early") != -2 {
 			t.Fatal("expired slot was not reclaimed on insertion")
 		}
 		time.Sleep(9 * time.Second)
-		if !s.set("late", "new") || s.ttl("late") != -1 {
+		if s.set("late", "new") != nil || s.ttl("late") != -1 {
 			t.Fatal("expired key cannot be replaced")
 		}
 	})
