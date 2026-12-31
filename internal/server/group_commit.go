@@ -83,7 +83,13 @@ func (s *Store) commit(requests []*commitRequest) error {
 			size++
 		}
 		staged[req.key] = next
-		records.WriteString(encodeRecord(req.key, next))
+		record, err := s.log.cipher.seal(encodeRecord(req.key, next))
+		if err != nil {
+			s.log.err = err
+			s.mu.Unlock()
+			return err
+		}
+		records.WriteString(record)
 	}
 	if records.Len() == 0 {
 		s.mu.Unlock()
