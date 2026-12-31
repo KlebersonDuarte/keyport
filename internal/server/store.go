@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"sync"
 	"time"
 )
@@ -14,32 +15,48 @@ func (e entry) expired() bool {
 	return !e.expiresAt.IsZero() && !time.Now().Before(e.expiresAt)
 }
 
-type store struct {
+var (
+	errAbsent = errors.New("missing key")
+	errFull   = errors.New("store at capacity")
+)
+
+type Store struct {
 	mu        sync.RWMutex
 	items     map[string]entry
 	limit     int
 	nextSweep time.Time
+	log       *appendLog
 }
 
-func newStore(limit int) *store {
-	return &store{items: make(map[string]entry), limit: limit}
+func newStore(limit int) *Store {
+	return &Store{items: make(map[string]entry), limit: limit}
 }
 
-func (s *store) set(key, value string) bool {
+func (s *Store) set(key, value string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	return s.putLocked(key, entry{value: value})
+}
+
+func (s *Store) putLocked(key string, e entry) error {
 	if _, exists := s.items[key]; !exists && len(s.items) >= s.limit {
 		s.sweepLocked()
 		if len(s.items) >= s.limit {
-			return false
+			return errFull
 		}
 	}
-	s.items[key] = entry{value: value}
-	return true
+	if err := s.log.append(key, e); err != nil {
+		return err
+	}
+	s.items[key] = e
+	if !e.expiresAt.IsZero() {
+		s.scheduleSweep(e.expiresAt)
+	}
+	return nil
 }
 
-func (s *store) get(key string) (string, bool) {
+func (s *Store) get(key string) (string, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -50,16 +67,22 @@ func (s *store) get(key string) (string, bool) {
 	return e.value, true
 }
 
-func (s *store) del(key string) bool {
+func (s *Store) del(key string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	e, exists := s.items[key]
+	if !exists || e.expired() {
+		return errAbsent
+	}
+	if err := s.log.append(key, entry{}); err != nil {
+		return err
+	}
 	delete(s.items, key)
-	return exists && !e.expired()
+	return nil
 }
 
-func (s *store) expire(key string, seconds int32) bool {
+func (s *Store) expire(key string, seconds int32) error {
 	if seconds <= 0 {
 		return s.del(key)
 	}
@@ -69,15 +92,13 @@ func (s *store) expire(key string, seconds int32) bool {
 	e, exists := s.items[key]
 	now := time.Now()
 	if !exists || (!e.expiresAt.IsZero() && !now.Before(e.expiresAt)) {
-		return false
+		return errAbsent
 	}
 	e.expiresAt = now.Add(time.Duration(seconds) * time.Second)
-	s.items[key] = e
-	s.scheduleSweep(e.expiresAt)
-	return true
+	return s.putLocked(key, e)
 }
 
-func (s *store) ttl(key string) int64 {
+func (s *Store) ttl(key string) int64 {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
@@ -96,13 +117,13 @@ func (s *store) ttl(key string) int64 {
 }
 
 // Overwrites can leave an early sweep scheduled. Only current deadlines delete keys.
-func (s *store) scheduleSweep(deadline time.Time) {
+func (s *Store) scheduleSweep(deadline time.Time) {
 	if s.nextSweep.IsZero() || deadline.Before(s.nextSweep) {
 		s.nextSweep = deadline
 	}
 }
 
-func (s *store) sweepLocked() {
+func (s *Store) sweepLocked() {
 	now := time.Now()
 	if s.nextSweep.IsZero() || now.Before(s.nextSweep) {
 		return
@@ -120,7 +141,7 @@ func (s *store) sweepLocked() {
 	}
 }
 
-func (s *store) cleanExpired(stop <-chan struct{}) {
+func (s *Store) cleanExpired(stop <-chan struct{}) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {

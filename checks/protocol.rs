@@ -1,6 +1,8 @@
 use std::env;
+use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddrV4, TcpStream};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
@@ -16,11 +18,12 @@ impl Drop for Server {
 }
 
 impl Server {
-    fn start(binary: &str) -> io::Result<(Self, SocketAddrV4)> {
-        let child = Command::new(binary)
-            .arg("-port=0")
-            .stdout(Stdio::piped())
-            .spawn()?;
+    fn start(binary: &str, aof: Option<&Path>) -> io::Result<(Self, SocketAddrV4)> {
+        let mut command = Command::new(binary);
+        if let Some(path) = aof {
+            command.arg("-aof").arg(path);
+        }
+        let child = command.arg("-port=0").stdout(Stdio::piped()).spawn()?;
         let mut server = Server(child);
         let mut line = String::new();
         let output = server.0.stdout.take().expect("piped server stdout");
@@ -51,10 +54,43 @@ impl Client {
     }
 }
 
+fn verify_recovery(binary: &str, path: &Path) -> io::Result<()> {
+    {
+        let (server, address) = Server::start(binary, Some(path))?;
+        let mut a = Client::connect(address)?;
+        let mut b = Client::connect(address)?;
+        a.check("SET color blue", "OK")?;
+        b.check("SET color green", "OK")?;
+        a.check("SET removed item", "OK")?;
+        b.check("DEL removed", "1")?;
+        a.check("SET renewed sample", "OK")?;
+        b.check("EXPIRE renewed 1", "1")?;
+        a.check("EXPIRE renewed 60", "1")?;
+        b.check("SET short sample", "OK")?;
+        b.check("EXPIRE short 1", "1")?;
+        drop(server);
+    }
+    std::thread::sleep(Duration::from_millis(1100));
+    {
+        let (server, address) = Server::start(binary, Some(path))?;
+        let mut client = Client::connect(address)?;
+        client.check("GET color", "green")?;
+        client.check("GET removed", "NOT_FOUND")?;
+        client.check("GET renewed", "sample")?;
+        client.check("TTL short", "-2")?;
+        client.check("DEL color", "1")?;
+        drop(server);
+    }
+    let (_server, address) = Server::start(binary, Some(path))?;
+    let mut client = Client::connect(address)?;
+    client.check("GET color", "NOT_FOUND")?;
+    client.check("GET renewed", "sample")
+}
+
 fn main() -> io::Result<()> {
     let binary = env::args().nth(1).expect("usage: verify <keyport-binary>");
     {
-        let (_server, address) = Server::start(&binary)?;
+        let (_server, address) = Server::start(&binary, None)?;
         let mut a = Client::connect(address)?;
         let mut b = Client::connect(address)?;
         a.check("PING", "PONG")?;
@@ -82,8 +118,16 @@ fn main() -> io::Result<()> {
         b.check("SET transient yes", "OK")?;
     }
 
-    let (_server, address) = Server::start(&binary)?;
-    Client::connect(address)?.check("GET transient", "NOT_FOUND")?;
-    println!("PASS: shared state, expiration, recovery, connection isolation and restart");
+    {
+        let (_server, address) = Server::start(&binary, None)?;
+        Client::connect(address)?.check("GET transient", "NOT_FOUND")?;
+    }
+    let dir = env::temp_dir().join(format!("keyport-check-{}", std::process::id()));
+    fs::create_dir(&dir)?;
+    let path = dir.join("data.aof");
+    verify_recovery(&binary, &path)?;
+    fs::remove_file(path)?;
+    fs::remove_dir(dir)?;
+    println!("PASS: shared state, expiration, connection isolation, memory restart and AOF recovery");
     Ok(())
 }

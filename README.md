@@ -1,6 +1,6 @@
 # KeyPort
 
-A local, in-memory key-value server for learning how concurrent TCP clients share state.
+A local key-value server with shared in-memory state and optional append-only persistence.
 The Go server and the independent Rust protocol check use their standard libraries.
 
 ## Verify with Docker
@@ -18,6 +18,56 @@ docker run --rm --network none keyport-check
 The first build needs network access to fetch toolchains and Staticcheck.
 To repeat the Go tests without using cached results, run
 `docker run --rm --network none --entrypoint go keyport-check test -race -count=1 -v ./...`.
+
+## Recover data after a restart
+
+The default server keeps all data in memory. To persist changes, start it with
+a trusted local path ending in `.aof`. Use a private directory with enough
+free space. On Windows, Linux or macOS with Go 1.27, run the following command.
+
+```sh
+go run ./cmd/keyport -aof data.aof
+```
+
+Connect a TCP client as described below. Send `SET color green`, wait for
+`OK`, stop the server and start it again from the same directory with the
+same command. Reconnect and send `GET color`. Expect `green`.
+
+For Docker, use a named volume to keep the log across containers. Start the
+server in one terminal and leave it running.
+
+```sh
+docker run --rm --name keyport-local --network none -v keyport-data:/data --entrypoint /keyport keyport-check -aof /data/data.aof
+```
+
+In another terminal, run the first command, then stop and restart the server
+with the same volume before running the second command.
+
+```sh
+docker exec keyport-local bash -ec 'exec 3<>/dev/tcp/127.0.0.1/6380; echo SET color green >&3; head -n 1 <&3'
+docker exec keyport-local bash -ec 'exec 3<>/dev/tcp/127.0.0.1/6380; echo GET color >&3; head -n 1 <&3'
+```
+
+### Storage contract
+
+- A single process owns the file. Startup validates and replays records before
+  printing the listening address. A second writer, invalid checksum, malformed
+  record or incomplete final line stops startup. Preserve a copy of a damaged
+  file before attempting recovery. KeyPort never truncates it automatically.
+- Each successful mutation appends one checksummed line under the store write
+  lock. KeyPort calls `File.Sync` before publishing the change or replying.
+  Reads and failed commands add no records. Slow disk writes can delay readers.
+- Records contain `SET`, `DEL` or an internal `SETAT` with the value and an
+  absolute Unix deadline in nanoseconds. Downtime counts toward expiration.
+  Keep the system clock accurate. A restart never resets the original duration.
+- On a write or sync failure, the server returns `ERR`, retains its previous
+  in-memory state and refuses further mutations. Check disk space and permissions
+  before restarting. An unacknowledged write may still be present after replay
+  if its record reached disk. Crash tests cover process failure, not power loss.
+- The log grows with writes and retains old plaintext values after replacement,
+  deletion and expiration. Use synthetic data. There is no encryption or
+  compaction. CRC32 detects accidental damage and provides no authentication.
+  New Unix files use mode 0600. Windows files inherit directory permissions.
 
 ## Adaptive parallelism
 
@@ -55,6 +105,24 @@ preserves the environment. The `single` case fixes the server at one execution
 slot. The `adaptive` case clears the server's `GOMAXPROCS` override and enables
 automatic switching. The client process keeps the same settings. The suffix
 after the last dash is the Go parallelism of the **client process**.
+
+### Persistence overhead
+
+Compare the adaptive server with and without synchronous AOF. The mixed test
+uses four GETs per SET with 1, 4, 16 and 100 clients. The read-only control
+uses 4 and 100 clients. Each sample uses a fresh process. Startup, opening
+connections and seeding the key are outside the timer.
+
+```sh
+docker run --rm --network none --entrypoint go keyport-check test -run '^$' -bench '^BenchmarkAOF$' -benchtime=1s -count=3 ./internal/server -args -keyport-bin=/keyport
+docker run --rm --network none --entrypoint go keyport-check test -run '^$' -bench '^BenchmarkAOFReplay$' -benchmem -benchtime=5x -count=3 ./internal/server
+```
+
+The second command times opening, replaying, reading and closing logs of
+1,000, 10,000 and 100,000 updates to one key. File creation is excluded.
+These local files can be cached by the OS. Both tests use the container's
+temporary directory. Expect different timings on other storage. CI runs
+short correctness checks without enforcing a throughput target.
 
 ### Shared process
 
@@ -125,8 +193,8 @@ open and send the following commands in order.
 | B | `GET` | `ERR` |
 | B | `PING` | `PONG` |
 
-Press Ctrl+C in the server terminal to stop it. All data is lost on restart.
-The Docker check performs this exercise automatically without publishing a port.
+Press Ctrl+C in the server terminal to stop it. Memory-only data is lost on
+restart. The Docker check verifies both modes without publishing a port.
 
 ## Expiring keys
 
@@ -167,7 +235,7 @@ server applies `EXPIRE`. Wait at least two seconds after step 3 before step 4.
   A partial line at disconnect is discarded. Connections above 128 are closed.
 - Use synthetic data on a trusted machine. Any local process can issue commands.
   The server binds to IPv4 loopback only and provides no authentication,
-  encryption or disk persistence. This is a custom text protocol.
+  encryption or remote access controls. This is a custom text protocol.
 
 ## Development
 

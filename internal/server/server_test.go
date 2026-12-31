@@ -23,7 +23,7 @@ func startMonitoredServer(t testing.TB, limit int, timeout time.Duration, activi
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- serve(listener, limit, timeout, activity) }()
+	go func() { done <- newStore(maxKeys).serve(listener, limit, timeout, activity) }()
 	t.Cleanup(func() {
 		listener.Close()
 		if err := <-done; !errors.Is(err, net.ErrClosed) {

@@ -30,12 +30,11 @@ func (a *Activity) Sample() int {
 	return count
 }
 
-func Serve(listener net.Listener, activity *Activity) error {
-	return serve(listener, maxClients, 2*time.Minute, activity)
+func (s *Store) Serve(listener net.Listener, activity *Activity) error {
+	return s.serve(listener, maxClients, 2*time.Minute, activity)
 }
 
-func serve(listener net.Listener, limit int, timeout time.Duration, activity *Activity) error {
-	s := newStore(maxKeys)
+func (s *Store) serve(listener net.Listener, limit int, timeout time.Duration, activity *Activity) error {
 	stop := make(chan struct{})
 	defer close(stop)
 	go s.cleanExpired(stop)
@@ -65,7 +64,7 @@ func serve(listener net.Listener, limit int, timeout time.Duration, activity *Ac
 	}
 }
 
-func handle(conn net.Conn, s *store, timeout time.Duration, mark *atomic.Bool) {
+func handle(conn net.Conn, s *Store, timeout time.Duration, mark *atomic.Bool) {
 	reader := bufio.NewReaderSize(conn, maxLineBytes+1)
 	for {
 		if err := conn.SetDeadline(time.Now().Add(timeout)); err != nil {
