@@ -148,6 +148,29 @@ func TestAOFWriteFailure(t *testing.T) {
 	}
 }
 
+func TestDiscardPartialAppend(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "data.aof")
+	s := openLog(t, path)
+	if err := s.set("anchor", "kept"); err != nil {
+		t.Fatal(err)
+	}
+	n, err := s.log.file.WriteString("incomplete")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.log.discardPartial(n); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	recovered := openLog(t, path)
+	defer recovered.Close()
+	if execute(recovered, "GET anchor") != "kept" {
+		t.Fatal("rollback removed a committed record")
+	}
+}
+
 func TestAOFConcurrentReplay(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "data.aof")
 	s := openLog(t, path)

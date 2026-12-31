@@ -46,7 +46,7 @@ func launch(t *testing.T, adaptive bool) string {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
-	go func() { done <- run(listener, adaptive, "") }()
+	go func() { done <- run(listener, adaptive, "", nil) }()
 	t.Cleanup(func() {
 		listener.Close()
 		if err := <-done; !errors.Is(err, net.ErrClosed) {

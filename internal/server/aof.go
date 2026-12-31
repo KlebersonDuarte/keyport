@@ -20,11 +20,19 @@ type appendLog struct {
 	pending *commitGroup
 	writer  sync.Mutex
 	file    *os.File
+	cipher  *recordCipher
 	sync    func() error
 	err     error
 }
 
 func Open(path string) (*Store, error) {
+	return OpenWithKey(path, nil)
+}
+
+func OpenWithKey(path string, key []byte) (*Store, error) {
+	if key != nil && (len(key) != 32 || path == "") {
+		return nil, errors.New("encrypted storage requires a path and a 32-byte key")
+	}
 	s := newStore(maxKeys)
 	if path == "" {
 		return s, nil
@@ -43,12 +51,36 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := s.replay(file); err != nil {
+	c, err := s.load(file, key, info == nil)
+	if err != nil {
 		file.Close()
 		return nil, err
 	}
-	s.log = &appendLog{file: file, sync: file.Sync}
+	s.log = &appendLog{file: file, sync: file.Sync, cipher: c}
 	return s, nil
+}
+
+func (s *Store) load(file *os.File, key []byte, created bool) (*recordCipher, error) {
+	if key == nil {
+		return nil, s.replay(file)
+	}
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if created && info.Size() == 0 {
+		c, err := writeHeader(file, key)
+		if err != nil {
+			return nil, err
+		}
+		return c, file.Sync()
+	}
+	reader := bufio.NewReaderSize(file, 2*maxLineBytes)
+	c, err := readHeader(reader, key)
+	if err != nil {
+		return nil, err
+	}
+	return c, s.replayRecords(reader, c)
 }
 
 func (s *Store) Close() error {
@@ -76,8 +108,13 @@ func encodeRecord(key string, e entry) string {
 }
 
 func (l *appendLog) append(records string) error {
-	if _, err := l.file.WriteString(records); err != nil {
+	if n, err := l.file.WriteString(records); err != nil {
 		l.err = err
+		if n > 0 && n < len(records) {
+			if rollbackErr := l.discardPartial(n); rollbackErr != nil {
+				log.Print("AOF partial write could not be rolled back. Preserve the file for recovery.")
+			}
+		}
 	} else {
 		l.err = l.sync()
 	}
@@ -87,8 +124,31 @@ func (l *appendLog) append(records string) error {
 	return l.err
 }
 
+// The writer still owns the file. Only remove bytes returned by this
+// failed append, never a pre-existing tail discovered during replay.
+func (l *appendLog) discardPartial(n int) error {
+	end, err := l.file.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return err
+	}
+	info, err := l.file.Stat()
+	if err != nil {
+		return err
+	}
+	if int64(n) > end || info.Size() != end {
+		return errors.New("unexpected AOF size during rollback")
+	}
+	if err := l.file.Truncate(end - int64(n)); err != nil {
+		return err
+	}
+	return l.file.Sync()
+}
+
 func (s *Store) replay(r io.Reader) error {
-	reader := bufio.NewReaderSize(r, maxLineBytes+64)
+	return s.replayRecords(bufio.NewReaderSize(r, maxLineBytes+64), nil)
+}
+
+func (s *Store) replayRecords(reader *bufio.Reader, c *recordCipher) error {
 	for line := 1; ; line++ {
 		record, err := reader.ReadSlice('\n')
 		if err == io.EOF && len(record) == 0 {
@@ -97,7 +157,8 @@ func (s *Store) replay(r io.Reader) error {
 		if err != nil {
 			return fmt.Errorf("incomplete or unreadable AOF record %d: %w", line, err)
 		}
-		if !s.restore(string(record[:len(record)-1])) {
+		plain, err := c.open(record[:len(record)-1])
+		if err != nil || !s.restore(plain) {
 			return fmt.Errorf("invalid AOF record %d", line)
 		}
 	}
