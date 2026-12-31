@@ -106,6 +106,24 @@ slot. The `adaptive` case clears the server's `GOMAXPROCS` override and enables
 automatic switching. The client process keeps the same settings. The suffix
 after the last dash is the Go parallelism of the **client process**.
 
+### Persistence overhead
+
+Compare the adaptive server with and without synchronous AOF. The mixed test
+uses four GETs per SET with 1, 4, 16 and 100 clients. The read-only control
+uses 4 and 100 clients. Each sample uses a fresh process. Startup, opening
+connections and seeding the key are outside the timer.
+
+```sh
+docker run --rm --network none --entrypoint go keyport-check test -run '^$' -bench '^BenchmarkAOF$' -benchtime=1s -count=3 ./internal/server -args -keyport-bin=/keyport
+docker run --rm --network none --entrypoint go keyport-check test -run '^$' -bench '^BenchmarkAOFReplay$' -benchmem -benchtime=5x -count=3 ./internal/server
+```
+
+The second command times opening, replaying, reading and closing logs of
+1,000, 10,000 and 100,000 updates to one key. File creation is excluded.
+These local files can be cached by the OS. Both tests use the container's
+temporary directory. Expect different timings on other storage. CI runs
+short correctness checks without enforcing a throughput target.
+
 ### Shared process
 
 Use the original benchmark with 1, 4 and 16 clients to see how sharing a Go

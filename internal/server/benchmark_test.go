@@ -35,8 +35,16 @@ func BenchmarkTCPProcess(b *testing.B) {
 
 func startProcess(b *testing.B, mode string) string {
 	b.Helper()
+	return launchProcess(b, mode, "")
+}
+
+func launchProcess(b *testing.B, mode, path string) string {
+	b.Helper()
 	ctx, cancel := context.WithTimeout(b.Context(), time.Minute)
 	cmd := exec.CommandContext(ctx, *keyportBin, "-port=0", fmt.Sprintf("-adaptive=%t", mode == "adaptive"))
+	if path != "" {
+		cmd.Args = append(cmd.Args, "-aof", path)
+	}
 	if mode == "single" {
 		cmd.Env = append(cmd.Environ(), "GOMAXPROCS=1")
 	} else if mode == "adaptive" {
