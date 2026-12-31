@@ -33,10 +33,7 @@ func newStore(limit int) *Store {
 }
 
 func (s *Store) set(key, value string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	return s.putLocked(key, entry{value: value})
+	return s.mutate(mutation{key: key, value: value})
 }
 
 func (s *Store) putLocked(key string, e entry) error {
@@ -45,9 +42,6 @@ func (s *Store) putLocked(key string, e entry) error {
 		if len(s.items) >= s.limit {
 			return errFull
 		}
-	}
-	if err := s.log.append(key, e); err != nil {
-		return err
 	}
 	s.items[key] = e
 	if !e.expiresAt.IsZero() {
@@ -68,34 +62,51 @@ func (s *Store) get(key string) (string, bool) {
 }
 
 func (s *Store) del(key string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	e, exists := s.items[key]
-	if !exists || e.expired() {
-		return errAbsent
-	}
-	if err := s.log.append(key, entry{}); err != nil {
-		return err
-	}
-	delete(s.items, key)
-	return nil
+	return s.mutate(mutation{key: key})
 }
 
 func (s *Store) expire(key string, seconds int32) error {
-	if seconds <= 0 {
-		return s.del(key)
+	return s.mutate(mutation{key: key, seconds: seconds})
+}
+
+// A nonempty value sets a key. Otherwise a positive duration renews it
+// and a nonpositive duration deletes it.
+type mutation struct {
+	key, value string
+	seconds    int32
+}
+
+func (m mutation) changeExisting(e entry) (entry, error) {
+	now := time.Now()
+	if e.value == "" || (!e.expiresAt.IsZero() && !now.Before(e.expiresAt)) {
+		return entry{}, errAbsent
+	}
+	if m.seconds <= 0 {
+		return entry{}, nil
+	}
+	e.expiresAt = now.Add(time.Duration(m.seconds) * time.Second)
+	return e, nil
+}
+
+func (s *Store) mutate(m mutation) error {
+	if s.log != nil {
+		return s.submit(m)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	e, exists := s.items[key]
-	now := time.Now()
-	if !exists || (!e.expiresAt.IsZero() && !now.Before(e.expiresAt)) {
-		return errAbsent
+	if m.value != "" {
+		return s.putLocked(m.key, entry{value: m.value})
 	}
-	e.expiresAt = now.Add(time.Duration(seconds) * time.Second)
-	return s.putLocked(key, e)
+	e, err := m.changeExisting(s.items[m.key])
+	if err != nil {
+		return err
+	}
+	if e.value == "" {
+		delete(s.items, m.key)
+		return nil
+	}
+	return s.putLocked(m.key, e)
 }
 
 func (s *Store) ttl(key string) int64 {

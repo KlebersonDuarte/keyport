@@ -11,12 +11,17 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
 type appendLog struct {
-	file *os.File
-	err  error
+	queueMu sync.Mutex
+	pending *commitGroup
+	writer  sync.Mutex
+	file    *os.File
+	sync    func() error
+	err     error
 }
 
 func Open(path string) (*Store, error) {
@@ -42,16 +47,16 @@ func Open(path string) (*Store, error) {
 		file.Close()
 		return nil, err
 	}
-	s.log = &appendLog{file: file}
+	s.log = &appendLog{file: file, sync: file.Sync}
 	return s, nil
 }
 
 func (s *Store) Close() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.log == nil {
 		return nil
 	}
+	s.log.writer.Lock()
+	defer s.log.writer.Unlock()
 	return s.log.file.Close()
 }
 
@@ -70,18 +75,11 @@ func encodeRecord(key string, e entry) string {
 	return fmt.Sprintf("%08x %s\n", crc32.ChecksumIEEE([]byte(command)), command)
 }
 
-// The store write lock orders append, sync and publication to readers.
-func (l *appendLog) append(key string, e entry) error {
-	if l == nil {
-		return nil
-	}
-	if l.err != nil {
-		return l.err
-	}
-	if _, err := l.file.WriteString(encodeRecord(key, e)); err != nil {
+func (l *appendLog) append(records string) error {
+	if _, err := l.file.WriteString(records); err != nil {
 		l.err = err
 	} else {
-		l.err = l.file.Sync()
+		l.err = l.sync()
 	}
 	if l.err != nil {
 		log.Print("AOF write or sync failed. Further writes are disabled until restart.")
